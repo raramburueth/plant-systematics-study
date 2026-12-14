@@ -1,6 +1,13 @@
-import { createStudy, filterSpecies, partLabel, referencePhoto, visibleParts } from "./deck.mjs";
+import { acceptsScientificName, createStudy, filterSpecies, letterHint, partLabel, referencePhoto, visibleParts } from "./deck.mjs";
 
 const main = document.querySelector("main");
+const photoDialog = document.querySelector("#photo-dialog");
+const maximumHints = 3;
+let photoOpener;
+photoDialog.addEventListener("close", () => {
+  photoDialog.querySelector("#enlarged-photo").replaceChildren();
+  photoOpener?.focus({ preventScroll: true });
+});
 document.querySelector(".skip-link").addEventListener("click", event => {
   event.preventDefault();
   main.focus();
@@ -46,9 +53,9 @@ function picture(photo, alt, classes = "", eager = false) {
     data-fallbacks="${escape(JSON.stringify(alternatives))}" alt="${escape(alt)}" ${eager ? "" : 'loading="lazy"'} decoding="async">`;
 }
 
-main.addEventListener("error", event => {
+function imageError(event) {
   const img = event.target;
-  if (!(img instanceof HTMLImageElement)) return;
+  if (!(img instanceof HTMLImageElement) || !("fallbacks" in img.dataset)) return;
   const alternatives = JSON.parse(img.dataset.fallbacks ?? "[]");
   if (alternatives.length) {
     img.src = alternatives.shift();
@@ -59,7 +66,17 @@ main.addEventListener("error", event => {
   replacement.className = "image-placeholder";
   replacement.textContent = "Image unavailable";
   img.replaceWith(replacement);
-}, true);
+}
+
+main.addEventListener("error", imageError, true);
+photoDialog.addEventListener("error", imageError, true);
+
+function zoomablePicture(photo, alt, classes) {
+  return `<button type="button" class="photo-zoom ${classes}" data-action="enlarge-photo" aria-label="Enlarge photo">
+    ${picture(photo, alt, "", true)}
+    <span class="photo-zoom-label" aria-hidden="true">Enlarge</span>
+  </button>`;
+}
 
 function option(value, label, current = "") {
   return `<option value="${escape(value)}" ${value === current ? "selected" : ""}>${escape(label)}</option>`;
@@ -181,7 +198,7 @@ function renderSpecies(row, restorePhotoFocus = false) {
     <div class="detail-layout">
       <section class="photo-gallery" aria-label="Specimen photographs">
         <figure>
-          <div class="photo-stage">${picture(selected, `${row.scientific_name} displaying ${visibleParts(selected).map(partLabel).join(", ")}`, "", true)}</div>
+          ${zoomablePicture(selected, `${row.scientific_name} displaying ${visibleParts(selected).map(partLabel).join(", ")}`, "photo-stage")}
           <figcaption>
             <div class="part-list">${visibleParts(selected).map(part => `<span>${escape(partLabel(part))}</span>`).join("")}</div>
             <p>${escape(selected.visual_review?.observation ?? "")}</p>
@@ -223,6 +240,9 @@ function renderPractice() {
     <div class="mode-list">${modes.map(([id, name, description]) => `
       <section class="mode">
         <h2>${name}</h2><p>${description}</p>
+        ${id === "detective" ? `<label>Answer style
+          <select id="detective-format"><option value="choice">Multiple choice</option><option value="type">Type the scientific name</option></select>
+        </label>` : ""}
         ${id === "duel" ? `<label>Comparison group
           <select id="duel-group">${option("", "All groups")}${study.groupRows.map(group => option(group.id, group.title)).join("")}</select>
         </label>` : ""}
@@ -250,12 +270,15 @@ function randomSeed() {
   return Array.from(crypto.getRandomValues(new Uint8Array(6)), byte => alphabet[byte % alphabet.length]).join("");
 }
 
-function startActivity(mode, seed, group = "") {
+function startActivity(mode, seed, { group = "", format = "choice" } = {}) {
   const section = mode === "challenge" ? "challenge" : "practice";
   const pieces = mode === "match" ? study.match(seed)
     : mode === "duel" ? study.duel(seed, group)
       : study.detective(seed);
-  state.activity = { mode, section, pieces, position: 0, score: 0, answered: false, selected: null };
+  state.activity = {
+    mode, section, pieces, position: 0, score: 0, answered: false, selected: null,
+    format: mode === "detective" ? format : "choice", hintCount: 0, helpedCorrect: 0, guess: "",
+  };
   if (section === "challenge") {
     state.activity.code = study.challengeCode(seed);
     state.challengeInput = state.activity.code;
@@ -271,7 +294,7 @@ function renderChallenge(detail) {
   }
   const code = detail || state.challengeInput;
   main.innerHTML = `
-    ${title("Same Deck Challenge", "Share a code to get the same ten specimens and answer order on another copy of this edition.")}
+    ${title("Same Deck Challenge", "Share a code to get the same ten specimens and answer order. Everyone plays without hints.")}
     <div class="challenge-panel">
       <section><h2>Create a deck</h2>
         <button class="button button-primary" data-action="create-challenge">Create challenge</button>
@@ -313,19 +336,43 @@ function challengeBar(a) {
   </div>`;
 }
 
+function hintAvailable(a) {
+  return a.mode === "detective" || a.mode === "duel";
+}
+
+function answerQuestion(a, selected) {
+  if (a.answered) return;
+  a.selected = selected;
+  if (selected === a.pieces[a.position].answer) {
+    a.score++;
+    if (a.hintCount) a.helpedCorrect++;
+  }
+  a.answered = true;
+  render();
+  main.querySelector('[data-action="next"]').focus();
+}
+
 function renderQuestions(a) {
   const question = a.pieces[a.position];
   if (!question) {
     renderResults(a, a.pieces.length);
     return;
   }
-  const asterisk = a.selected === question.answer;
+  const correct = a.selected === question.answer;
+  const typed = a.format === "type";
   main.innerHTML = `${scoreHeader(a, "Question")}${challengeBar(a)}
     <section class="quiz-layout">
-      <div class="question-photo">${picture(question.photo, "Specimen to identify", "", true)}</div>
+      ${zoomablePicture(question.photo, "Specimen to identify", "question-photo")}
       <div class="question-content">
         <h1 data-focus tabindex="-1">${escape(question.prompt)}</h1>
-        <div class="answers">
+        ${typed ? `<form id="recall-form" class="recall-form">
+          <label>Scientific name
+            <input name="guess" type="text" autocapitalize="none" autocomplete="off" spellcheck="false"
+              enterkeyhint="done" value="${escape(a.guess)}" required ${a.answered ? "disabled" : ""}>
+          </label>
+          ${a.answered ? "" : '<button class="button button-primary">Check name</button>'}
+          <p id="recall-message" class="form-error" role="status"></p>
+        </form>` : `<div class="answers">
           ${question.choices.map((number, index) => {
             const status = !a.answered ? "" : number === question.answer ? "correct" : number === a.selected ? "incorrect" : "";
             const label = status === "correct" ? '<span class="answer-status">Correct answer</span>'
@@ -335,16 +382,32 @@ function renderQuestions(a) {
               <i>${escape(nameOf(number))}</i>${label}
             </button>`;
           }).join("")}
-        </div>
+        </div>`}
+        ${hintAvailable(a) ? `<p id="letter-hint" class="letter-hint" role="status">${a.hintCount ? escape(letterHint(nameOf(question.answer), a.hintCount)) : ""}</p>` : ""}
         ${a.answered ? `<div class="feedback" role="status">
-          <strong>${asterisk ? "Correct" : a.selected === null ? "Skipped" : "Review this one"}</strong>
+          <strong>${correct ? "Correct" : a.selected === null ? "Skipped" : "Review this one"}
+            ${typed ? ` · <i>${escape(nameOf(question.answer))}</i>` : ""}</strong>
           <p>${escape(question.explanation)}</p>
           <p class="credit">${escape(question.photo.credit)} · ${sourceLink(question.photo.source_page)}</p>
         </div>
         <button class="button button-primary" data-action="next">${a.position + 1 === a.pieces.length ? "See results" : "Next question"}</button>`
-          : '<button class="button button-text" data-action="skip">Skip question</button>'}
+          : `<div class="quiz-tools">
+            ${hintAvailable(a) ? `<button class="button button-outline" data-action="hint" ${a.hintCount >= maximumHints ? "disabled" : ""}>Reveal a letter</button>` : ""}
+            <button class="button button-text" data-action="skip">Skip question</button>
+          </div>`}
       </div>
     </section>`;
+  main.querySelector("#recall-form")?.addEventListener("submit", event => {
+    event.preventDefault();
+    if (a.answered) return;
+    const guess = new FormData(event.currentTarget).get("guess").trim();
+    if (!guess) {
+      main.querySelector("#recall-message").textContent = "Enter a genus and species name.";
+      return;
+    }
+    a.guess = guess;
+    answerQuestion(a, acceptsScientificName(study.byNumber.get(question.answer), guess) ? question.answer : -1);
+  });
 }
 
 function renderMatch(a) {
@@ -360,7 +423,7 @@ function renderMatch(a) {
         const selected = a.selected?.[index];
         const correct = selected === specimen.answer;
         return `<section class="match-card">
-          <div class="match-photo">${picture(specimen.photo, `Specimen ${index + 1}`, "", true)}</div>
+          ${zoomablePicture(specimen.photo, `Specimen ${index + 1}`, "match-photo")}
           <label for="specimen-${index}">Specimen ${index + 1}
             <select id="specimen-${index}" name="specimen-${index}" required ${a.answered ? "disabled" : ""}>
               ${option("", "Choose a species")}
@@ -400,6 +463,7 @@ function renderResults(a, total) {
     <h1 data-focus tabindex="-1">Round complete</h1>
     <p class="final-score"><strong>${a.score}</strong> / ${total}</p>
     <p>${a.mode === "match" ? "Specimens matched correctly" : "Questions answered correctly"}</p>
+    ${a.helpedCorrect ? `<p class="credit">${a.score - a.helpedCorrect} unaided · ${a.helpedCorrect} with hints</p>` : ""}
     ${a.code ? `${challengeBar(a)}
       <button class="button button-outline" data-action="copy-result" data-total="${total}">Copy result</button>` : ""}
     <button class="button button-primary" data-action="exit">${a.code ? "Back to challenges" : "Back to practice"}</button>
@@ -421,6 +485,14 @@ main.addEventListener("click", event => {
   if (!button) return;
   const a = state.activity;
   switch (button.dataset.action) {
+    case "enlarge-photo": {
+      const image = button.querySelector("img");
+      if (!image) return;
+      photoOpener = button;
+      photoDialog.querySelector("#enlarged-photo").replaceChildren(image.cloneNode());
+      photoDialog.showModal();
+      break;
+    }
     case "photo": {
       const row = study.byNumber.get(state.species);
       const index = Number(button.dataset.index);
@@ -430,7 +502,10 @@ main.addEventListener("click", event => {
       break;
     }
     case "start":
-      startActivity(button.dataset.mode, randomSeed(), main.querySelector("#duel-group")?.value);
+      startActivity(button.dataset.mode, randomSeed(), {
+        group: main.querySelector("#duel-group")?.value,
+        format: main.querySelector("#detective-format")?.value,
+      });
       break;
     case "create-challenge":
       startActivity("challenge", randomSeed());
@@ -441,20 +516,29 @@ main.addEventListener("click", event => {
     case "copy-result":
       copyText(`Plant Systematics I · ${a.score}/${button.dataset.total} · ${a.code}`);
       break;
+    case "hint":
+      if (!a || a.answered || !hintAvailable(a) || a.hintCount >= maximumHints) return;
+      a.hintCount++;
+      main.querySelector("#letter-hint").textContent = letterHint(nameOf(a.pieces[a.position].answer), a.hintCount);
+      if (a.hintCount >= maximumHints) {
+        button.textContent = "All hints shown";
+        button.disabled = true;
+      } else {
+        button.textContent = "Reveal another letter";
+      }
+      break;
     case "answer":
     case "skip":
       if (!a || a.answered) return;
-      a.selected = button.dataset.action === "skip" ? null : Number(button.dataset.number);
-      if (a.selected === a.pieces[a.position].answer) a.score++;
-      a.answered = true;
-      render();
-      main.querySelector('[data-action="next"]').focus();
+      answerQuestion(a, button.dataset.action === "skip" ? null : Number(button.dataset.number));
       break;
     case "next":
       if (!a?.answered) return;
       a.position++;
       a.answered = false;
       a.selected = null;
+      a.hintCount = 0;
+      a.guess = "";
       render({ focus: true });
       break;
     case "exit":

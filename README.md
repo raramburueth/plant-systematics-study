@@ -5,10 +5,12 @@ Open `Field_Guide.html` directly in a browser. On Windows, `Open_Plant_Systemati
 ## Study modes
 
 - **Species** searches all 50 assigned species by scientific name or family. The visible-part filter relies on the reviewed photographs. Each species page shows the photo observations, source credits, and identification clues.
-- **Tree Detective** selects ten specimens for photo identification.
-- **Look-Alike Duel** uses the 28 validated questions. Choose one group or play all ten groups. The four study comparisons on the same page are ungraded.
+- **Tree Detective** selects ten specimens. Choose multiple choice or type the scientific name from memory.
+- **Look-Alike Duel** uses the 28 validated questions. Choose one group or play all ten groups. The four study comparisons on the same page are ungraded. Tree Detective and Look-Alike Duel offer up to three letter reveals and report correct answers with hints separately.
 - **Match the Specimen** presents three boards of three photographs each.
-- **Same Deck Challenge** generates a shareable code. Send the code to friends using the same deck edition and use **Copy result** to compare scores. The code determines the question, photo, and answer order.
+- **Same Deck Challenge** generates a shareable code. Send the code to friends using the same deck edition and use **Copy result** to compare scores. The code determines the question, photo, and answer order. Everyone plays without hints.
+
+Use **Enlarge** to inspect a specimen photograph on a small screen.
 
 ## Photos and data
 

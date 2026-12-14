@@ -2,6 +2,21 @@ export function normalize(text) {
   return text.normalize("NFKD").replace(/\p{Mark}/gu, "").toLowerCase().trim().replace(/\s+/g, " ");
 }
 
+export function acceptsScientificName(row, guess) {
+  const given = normalize(guess);
+  return Boolean(given) && [row.scientific_name, row.biofotoquiz_name]
+    .filter(Boolean).some(name => normalize(name) === given);
+}
+
+export function letterHint(name, level) {
+  const words = name.trim().split(/\s+/u);
+  return words.map((word, index) => {
+    const letters = Array.from(word);
+    const count = Math.min(index === 0 ? 1 : index === 1 ? level : 0, Math.max(0, letters.length - 1));
+    return letters.slice(0, count).join("") + "·".repeat(letters.length - count);
+  }).join(" ");
+}
+
 const labels = {
   aril: "Aril", bark: "Bark", bud: "Bud", catkin: "Catkin", cone: "Cone",
   dormant_bud: "Dormant bud", flower: "Flower", fruit: "Fruit", habit: "Habit",
