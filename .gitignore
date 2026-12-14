@@ -1,0 +1,7 @@
+/photos/
+__pycache__/
+*.py[cod]
+*.jpg
+*.jpeg
+*.webp
+*.png
